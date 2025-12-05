@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-ai-agent
+  namespace: default
+  labels:
+    app: k8s-ai-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: k8s-ai-agent
+  template:
+    metadata:
+      labels:
+        app: k8s-ai-agent
+    spec:
+      serviceAccountName: k8s-ai-agent
+      containers:
+      - name: ai-agent
+        image: k8s-ai-agent:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8000
+          name: http
+        env:
+        - name: LLM_MODEL
+          value: "llama3"
+        - name: LLM_BASE_URL
+          value: "http://ollama:11434"
+        - name: PROMETHEUS_URL
+          value: "http://prometheus:9090"
+        - name: LOKI_URL
+          value: "http://loki:3100"
+        - name: AUTO_HEAL_ENABLED
+          value: "true"
+        - name: SAFE_MODE
+          value: "true"
+        - name: LOG_LEVEL
+          value: "INFO"
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        volumeMounts:
+        - name: config
+          mountPath: /app/config
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: k8s-ai-agent-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-ai-agent
+  namespace: default
+  labels:
+    app: k8s-ai-agent
+spec:
+  selector:
+    app: k8s-ai-agent
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8000
+    protocol: TCP
+  type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k8s-ai-agent-config
+  namespace: default
+data:
+  config.yaml: |
+    agent:
+      name: "k8s-ai-agent"
+      log_level: "INFO"
+    
+    llm:
+      model: "llama3"
+      base_url: "http://ollama:11434"
+      temperature: 0.1
+    
+    monitoring:
+      prometheus_url: "http://prometheus:9090"
+      loki_url: "http://loki:3100"
+    
+    auto_heal:
+      enabled: true
+      safe_mode: true
+      max_retries: 3
+    
+    issue_patterns:
+      CrashLoopBackOff:
+        severity: "high"
+        auto_fix: true
+        actions: ["restart_pod", "check_logs", "patch_config"]
+      ImagePullBackOff:
+        severity: "medium"
+        auto_fix: true
+        actions: ["check_image", "update_image_pull_policy"]
+      OOMKilled:
+        severity: "high"
+        auto_fix: true
+        actions: ["increase_memory_limit", "analyze_usage"]
